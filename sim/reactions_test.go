@@ -1,6 +1,6 @@
 // Package sim drives the PETSCII frame player (reactions.s) on a flat-memory
-// 6502 (beevik/go6502, as merlin-c64's lockstep does) and checks what it
-// writes to the text screen and color RAM.
+// 6502 (go6sim's NMOS interp core, as merlin-c64's lockstep does) and checks
+// what it writes to the text screen and color RAM.
 //
 // The decoder tests build their own blobs from known grids (via frames.Build)
 // so they pin the exact gap/keyframe encoding the 6502 must reproduce,
@@ -15,11 +15,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/beevik/go6502/cpu"
-	"github.com/carledwards/go6asm/asm"
 	"github.com/carledwards/emote-c64/frames"
 	"github.com/carledwards/emote-c64/petscii"
 	"github.com/carledwards/emote-c64/sprites"
+	"github.com/carledwards/go6asm/asm"
+	"github.com/carledwards/go6sim/sim"
 )
 
 const (
@@ -33,8 +33,7 @@ const (
 
 type harness struct {
 	t    *testing.T
-	cpu  *cpu.CPU
-	mem  *cpu.FlatMemory
+	m    *sim.Machine
 	syms map[string]uint16
 }
 
@@ -67,9 +66,9 @@ func newHarnessBlob(t *testing.T, blob []byte) *harness {
 	for _, s := range r.Symbols {
 		syms[s.Name] = s.Addr
 	}
-	mem := cpu.NewFlatMemory()
-	mem.StoreBytes(r.Origin, r.Image)
-	return &harness{t: t, cpu: cpu.NewCPU(cpu.NMOS, mem), mem: mem, syms: syms}
+	m := sim.New(sim.NMOS)
+	m.StoreBytes(r.Origin, r.Image)
+	return &harness{t: t, m: m, syms: syms}
 }
 
 func (h *harness) call(label string) {
@@ -78,23 +77,23 @@ func (h *harness) call(label string) {
 	if !ok {
 		h.t.Fatalf("unknown symbol %q", label)
 	}
-	h.mem.StoreByte(trampoline, 0x20) // JSR
-	h.mem.StoreByte(trampoline+1, byte(target))
-	h.mem.StoreByte(trampoline+2, byte(target>>8))
-	h.mem.StoreByte(trampoline+3, 0x00) // BRK sentinel
-	h.cpu.Reg.SP = 0xFF
-	h.cpu.SetPC(trampoline)
+	h.m.StoreByte(trampoline, 0x20) // JSR
+	h.m.StoreByte(trampoline+1, byte(target))
+	h.m.StoreByte(trampoline+2, byte(target>>8))
+	h.m.StoreByte(trampoline+3, 0x00) // BRK sentinel
+	h.m.SetSP(0xFF)
+	h.m.SetPC(trampoline)
 	for i := 0; i < 12_000_000; i++ {
-		if h.cpu.Reg.PC == trampDone {
+		if h.m.PC() == trampDone {
 			return
 		}
-		h.cpu.Step()
+		h.m.Step()
 	}
 	h.t.Fatalf("routine %q did not return", label)
 }
 
-func (h *harness) peek(a uint16) byte   { return h.mem.LoadByte(a) }
-func (h *harness) poke(a uint16, v byte) { h.mem.StoreByte(a, v) }
+func (h *harness) peek(a uint16) byte    { return h.m.LoadByte(a) }
+func (h *harness) poke(a uint16, v byte) { h.m.StoreByte(a, v) }
 
 func (h *harness) sym(name string) uint16 {
 	h.t.Helper()
